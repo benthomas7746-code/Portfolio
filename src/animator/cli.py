@@ -40,10 +40,20 @@ def main(argv: list[str] | None = None) -> int:
     p_batch.add_argument("--upload", action="store_true")
     p_batch.add_argument("-o", "--out", help="Output directory")
 
+    sub.add_parser("check", help="Show which provider is active at each stage.")
+
     args = parser.parse_args(argv)
     _setup_logging(args.verbose)
     config = Config.load(args.config)
     pipeline = Pipeline(config)
+
+    if args.cmd == "check":
+        logging.getLogger("animator").setLevel(logging.WARNING)  # avoid duplicate logs
+        print("Pipeline configuration (active provider per stage):\n")
+        for k, v in pipeline.status().items():
+            print(f"  {k:24} {v}")
+        print("\nFree providers run with no keys. Add keys in .env to upgrade a stage.")
+        return 0
 
     if args.cmd == "make":
         upload = True if args.upload else (False if args.no_upload else None)

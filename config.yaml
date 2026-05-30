@@ -33,8 +33,17 @@ providers:
   tts:     [elevenlabs, edge]
   visual:  [runway, replicate, slideshow]
   image:   [openai, pollinations]   # used by the slideshow + runway seed frame
-  # Replicate text-to-video model (owner/name); uses its latest version.
+
+  # --- Text-to-video tuning (only used when the matching key is set) ---
+  # Replicate model (owner/name); always runs its latest version.
   replicate_model: "lightricks/ltx-video"
+  # Optional extra inputs merged into the Replicate request (model-specific),
+  # e.g. {aspect_ratio: "9:16", num_frames: 121}. Leave empty for model defaults.
+  replicate_input: {}
+  # Runway model: gen4_turbo (image->video) or gen4.5.
+  runway_model: "gen4_turbo"
+  # Pollinations free image model: turbo (free, high rate limit) or flux.
+  pollinations_model: "turbo"
 
 upload:
   enabled: false        # set true (or pass --upload) to push to YouTube

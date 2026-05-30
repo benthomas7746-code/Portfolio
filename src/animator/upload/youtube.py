@@ -44,6 +44,23 @@ def _credentials(config: Config):
     return creds
 
 
+def _set_thumbnail(youtube, video_id: str, video_path: Path, config: Config) -> None:
+    """Best-effort custom thumbnail from the video's first second. Custom
+    thumbnails require a verified channel; ignore failures rather than abort."""
+    from googleapiclient.http import MediaFileUpload
+
+    from ..ffmpeg import FFmpeg
+    try:
+        thumb = video_path.with_suffix(".thumb.jpg")
+        FFmpeg(config).thumbnail(video_path, thumb, at_seconds=1.0)
+        youtube.thumbnails().set(
+            videoId=video_id, media_body=MediaFileUpload(str(thumb), mimetype="image/jpeg")
+        ).execute()
+        log.info("custom thumbnail set")
+    except Exception as e:
+        log.info("skipped custom thumbnail (%s)", getattr(e, "reason", e))
+
+
 def upload(video_path: Path, storyboard: Storyboard, config: Config) -> str:
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaFileUpload
@@ -71,4 +88,5 @@ def upload(video_path: Path, storyboard: Storyboard, config: Config) -> str:
             log.info("upload progress: %d%%", int(status.progress() * 100))
     video_id = response["id"]
     log.info("uploaded: https://youtu.be/%s", video_id)
+    _set_thumbnail(youtube, video_id, video_path, config)
     return video_id

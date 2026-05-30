@@ -19,7 +19,7 @@ key. With zero keys it still produces a complete, captioned, narrated video.
 |-------|----------------|------------------------|
 | Script / storyboard | Heuristic sentence splitter | **Claude** (cinematic scene breakdown) |
 | Narration (TTS) | **edge-tts** (Microsoft neural voices) | **ElevenLabs** |
-| Visuals | **Pollinations** still + Ken Burns motion | **Runway Gen-3**, **Replicate** text-to-video |
+| Visuals | **Pollinations** still + Ken Burns motion | **Runway** (gen4_turbo/gen4.5), **Replicate** text-to-video |
 | Captions | Burned-in, word-synced (ffmpeg) | — |
 | Music | Your royalty-free tracks in `assets/music/` | — |
 | Upload | — | **YouTube Data API v3** |
@@ -46,6 +46,9 @@ cp .env.example .env          # add ANTHROPIC / ELEVENLABS / RUNWAY / etc.
 ## Use
 
 ```bash
+# Show which provider is active at each stage given your current keys
+animator check
+
 # Render one story to output/example.mp4 (free path, no keys needed)
 animator make stories/example.md
 
@@ -95,10 +98,17 @@ See `stories/example.md`.
 
 ## How visuals work without paid keys
 
-The free path generates one AI still image per scene (Pollinations / FLUX) and
-applies a slow Ken Burns zoom so the "movie" has motion. Add a `REPLICATE_API_TOKEN`
+The free path generates one AI still image per scene (Pollinations) and applies
+a slow Ken Burns zoom so the "movie" has motion. Add a `REPLICATE_API_TOKEN`
 or `RUNWAY_API_KEY` and each scene becomes a real generated **video clip**
-instead — no other changes needed.
+instead — no other changes needed. Runway animates an AI seed frame
+(image-to-video, `gen4_turbo` by default); Replicate runs an open text-to-video
+model (`lightricks/ltx-video` by default).
+
+Tune the text-to-video models in `config.yaml` under `providers:` —
+`replicate_model`, `replicate_input` (extra model params), and `runway_model`.
+Generated clips are a fixed length; the pipeline loops/trims each to match its
+scene's narration automatically.
 
 ## Cost & quality notes
 

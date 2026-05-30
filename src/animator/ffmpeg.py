@@ -53,6 +53,15 @@ class FFmpeg:
             str(out),
         ])
 
+    def thumbnail(self, video: Path, out: Path, at_seconds: float = 1.0) -> None:
+        """Grab a single frame from the video to use as a YouTube thumbnail."""
+        self.run(["-ss", f"{at_seconds:.2f}", "-i", str(video),
+                  "-frames:v", "1", "-q:v", "3", str(out)])
+
+    def to_jpeg(self, src: Path, out: Path, quality: int = 4) -> None:
+        """Re-encode an image to JPEG (quality 2=best..31=worst) to shrink it."""
+        self.run(["-i", str(src), "-q:v", str(quality), str(out)])
+
     def gradient_frame(self, out: Path, w: int, h: int, seed: int) -> None:
         """Generate a deterministic two-tone gradient still as a visual fallback."""
         hues = [("#1a2a6c", "#b21f1f"), ("#0f2027", "#2c5364"),

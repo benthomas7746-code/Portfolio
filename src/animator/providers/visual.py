@@ -66,17 +66,22 @@ class ReplicateVideo:
         self.config = config
         self.token = config.env("REPLICATE_API_TOKEN")
         self.model = config.get("providers", "replicate_model") or "lightricks/ltx-video"
+        # Extra per-model input params (e.g. aspect_ratio, num_frames) from config.
+        self.extra_input = config.get("providers", "replicate_input") or {}
 
     def available(self) -> bool:
         return bool(self.token)
 
     def render(self, scene: Scene, out: Path, ctx: RenderContext) -> None:
         headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
-        # Use the model's latest version by name via the official models endpoint.
+        # Most text-to-video models take a 'prompt'; merge any model-specific
+        # tuning params from config without needing code changes.
+        model_input = {"prompt": scene.visual_prompt, **self.extra_input}
+        # Run the model's latest version by name via the official models endpoint.
         create = requests.post(
             f"https://api.replicate.com/v1/models/{self.model}/predictions",
             headers=headers,
-            json={"input": {"prompt": scene.visual_prompt}},
+            json={"input": model_input},
             timeout=60,
         )
         create.raise_for_status()
@@ -99,55 +104,69 @@ class ReplicateVideo:
 
 
 class RunwayVideo:
-    """Paid: Runway Gen-3 animates an AI-generated seed frame (highest quality)."""
+    """Paid: Runway animates an AI-generated seed frame (highest quality)."""
 
-    name = "runway gen-3 (paid)"
+    name = "runway image-to-video (paid)"
     BASE = "https://api.dev.runwayml.com/v1"
+    API_VERSION = "2024-11-06"
 
     def __init__(self, config: Config):
         self.config = config
         self.key = config.env("RUNWAY_API_KEY")
+        # gen4_turbo (image->video) by default; gen4.5 also works. Configurable.
+        self.model = config.get("providers", "runway_model") or "gen4_turbo"
 
     def available(self) -> bool:
-        # Needs both a Runway key AND an image provider to make the seed frame.
+        # Needs a Runway key; the image provider chain supplies the seed frame.
         return bool(self.key)
+
+    def _ratio(self, w: int, h: int) -> str:
+        # Runway accepts a fixed set of ratios; pick portrait or landscape.
+        return "720:1280" if h >= w else "1280:720"
 
     def render(self, scene: Scene, out: Path, ctx: RenderContext) -> None:
         import base64
 
-        # 1) Seed frame from the image provider chain (free or paid).
-        seed_img = ctx.workdir / f"scene_{scene.index:03d}_seed.png"
+        # 1) Seed frame from the image provider chain (free or paid), re-encoded
+        #    to JPEG to stay under Runway's data-URI request size limit.
+        seed_png = ctx.workdir / f"scene_{scene.index:03d}_seed.png"
         ctx.image_provider.generate(
-            scene.visual_prompt, seed_img, ctx.width, ctx.height, seed=scene.index + 1
+            scene.visual_prompt, seed_png, ctx.width, ctx.height, seed=scene.index + 1
         )
-        data_uri = "data:image/png;base64," + base64.b64encode(seed_img.read_bytes()).decode()
+        seed_jpg = ctx.workdir / f"scene_{scene.index:03d}_seed.jpg"
+        ctx.ffmpeg.to_jpeg(seed_png, seed_jpg, quality=4)
+        data_uri = "data:image/jpeg;base64," + base64.b64encode(seed_jpg.read_bytes()).decode()
 
         headers = {
             "Authorization": f"Bearer {self.key}",
-            "X-Runway-Version": "2024-11-06",
+            "X-Runway-Version": self.API_VERSION,
             "Content-Type": "application/json",
         }
+        # Runway clips are a fixed length (we request the nearest allowed value);
+        # fit_clip then loops/trims to match the scene's narration exactly.
+        clip_seconds = 5
         create = requests.post(
             f"{self.BASE}/image_to_video",
             headers=headers,
             json={
-                "model": "gen3a_turbo",
+                "model": self.model,
                 "promptImage": data_uri,
                 "promptText": scene.visual_prompt,
-                "duration": 5,
-                "ratio": "768:1280" if ctx.height > ctx.width else "1280:768",
+                "duration": clip_seconds,
+                "ratio": self._ratio(ctx.width, ctx.height),
             },
             timeout=60,
         )
         create.raise_for_status()
         task_id = create.json()["id"]
-        for _ in range(120):
+        task = {}
+        for _ in range(150):
             time.sleep(4)
             task = requests.get(f"{self.BASE}/tasks/{task_id}", headers=headers, timeout=30).json()
-            if task["status"] in ("SUCCEEDED", "FAILED"):
+            if task.get("status") in ("SUCCEEDED", "FAILED"):
                 break
-        if task["status"] != "SUCCEEDED":
-            raise RuntimeError(f"Runway task {task['status']}: {task.get('failure')}")
+        if task.get("status") != "SUCCEEDED":
+            raise RuntimeError(f"Runway task {task.get('status')}: {task.get('failure')}")
         raw = ctx.workdir / f"scene_{scene.index:03d}_raw.mp4"
         raw.write_bytes(requests.get(task["output"][0], timeout=180).content)
         ctx.ffmpeg.fit_clip(raw, out, scene.duration, ctx.width, ctx.height, ctx.fps)

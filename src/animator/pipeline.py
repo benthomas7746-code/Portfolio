@@ -50,6 +50,32 @@ class Pipeline:
         order = self.config.get("providers", "visual", default=["runway", "replicate", "slideshow"])
         return base.select("visual", cands, order)
 
+    # -- preflight ------------------------------------------------------------
+    def status(self) -> dict:
+        """Report the active provider per stage and whether upload is ready."""
+        import shutil
+
+        def safe(fn):
+            try:
+                return fn().name
+            except Exception as e:
+                return f"<none: {e}>"
+
+        ffmpeg_ok = bool(shutil.which(self.ff.ffmpeg)) or Path(self.ff.ffmpeg).exists()
+        yt_secret = self.config.env("YOUTUBE_CLIENT_SECRET") or "client_secret.json"
+        yt_token = self.config.env("YOUTUBE_TOKEN_FILE") or "youtube_token.json"
+        return {
+            "ffmpeg": self.ff.ffmpeg if ffmpeg_ok else "<MISSING — install ffmpeg>",
+            "script": safe(self._script),
+            "tts": safe(self._tts),
+            "image": safe(self._image),
+            "visual": safe(self._visual),
+            "upload_enabled": bool(self.config.get("upload", "enabled", default=False)),
+            "youtube_client_secret": yt_secret if Path(yt_secret).exists() else f"<missing: {yt_secret}>",
+            "youtube_token_cached": Path(yt_token).exists(),
+            "video_size": f"{self.config.width}x{self.config.height}@{self.config.fps}fps",
+        }
+
     # -- main entry -----------------------------------------------------------
     def run(self, story_path: Path, out_dir: Path | None = None,
             do_upload: bool | None = None) -> Path:
