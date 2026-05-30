@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -24,6 +25,9 @@ class PollinationsImage:
 
     def __init__(self, config: Config):
         self.config = config
+        # 'turbo' (flux-schnell) is the free, higher-rate-limit model.
+        self.model = config.get("providers", "pollinations_model") or "turbo"
+        self.token = config.env("POLLINATIONS_TOKEN")  # optional, raises rate limits
 
     def available(self) -> bool:
         return True
@@ -31,11 +35,24 @@ class PollinationsImage:
     def generate(self, prompt: str, out_path: Path, w: int, h: int, seed: int = 0) -> None:
         url = (
             f"{self.BASE}/{quote(prompt)}"
-            f"?width={w}&height={h}&seed={seed}&nologo=true&model=flux"
+            f"?width={w}&height={h}&seed={seed}&nologo=true&model={self.model}"
         )
-        resp = requests.get(url, timeout=180)
-        resp.raise_for_status()
-        out_path.write_bytes(resp.content)
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        # The free tier rate-limits bursts (402/429); retry with backoff.
+        last_status = None
+        for attempt in range(5):
+            resp = requests.get(url, headers=headers, timeout=180)
+            if resp.status_code == 200 and resp.content:
+                out_path.write_bytes(resp.content)
+                return
+            last_status = resp.status_code
+            if resp.status_code in (402, 429, 500, 502, 503, 504):
+                wait = 2 ** attempt
+                log.debug("pollinations %s, retrying in %ss", resp.status_code, wait)
+                time.sleep(wait)
+                continue
+            resp.raise_for_status()
+        raise RuntimeError(f"pollinations failed after retries (last status {last_status})")
 
 
 class OpenAIImage:

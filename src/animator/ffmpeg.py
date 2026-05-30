@@ -53,6 +53,17 @@ class FFmpeg:
             str(out),
         ])
 
+    def gradient_frame(self, out: Path, w: int, h: int, seed: int) -> None:
+        """Generate a deterministic two-tone gradient still as a visual fallback."""
+        hues = [("#1a2a6c", "#b21f1f"), ("#0f2027", "#2c5364"),
+                ("#42275a", "#734b6d"), ("#000428", "#004e92")]
+        c0, c1 = hues[seed % len(hues)]
+        self.run([
+            "-f", "lavfi",
+            "-i", f"gradients=s={w}x{h}:c0={c0}:c1={c1}:type=linear:d=1",
+            "-frames:v", "1", str(out),
+        ])
+
     def fit_clip(self, src: Path, out: Path, duration: float,
                  w: int, h: int, fps: int) -> None:
         """Scale/pad an arbitrary video to the canvas and trim/loop to `duration`."""

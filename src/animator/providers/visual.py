@@ -44,9 +44,16 @@ class SlideshowVisual:
 
     def render(self, scene: Scene, out: Path, ctx: RenderContext) -> None:
         img = ctx.workdir / f"scene_{scene.index:03d}.png"
-        ctx.image_provider.generate(
-            scene.visual_prompt, img, ctx.width, ctx.height, seed=scene.index + 1
-        )
+        try:
+            ctx.image_provider.generate(
+                scene.visual_prompt, img, ctx.width, ctx.height, seed=scene.index + 1
+            )
+        except Exception as e:
+            # Never let one failed image abort a whole render: fall back to a
+            # generated gradient frame so the scene (and narration) still play.
+            log.warning("scene %d image gen failed (%s); using gradient fallback",
+                        scene.index, e)
+            ctx.ffmpeg.gradient_frame(img, ctx.width, ctx.height, scene.index)
         ctx.ffmpeg.ken_burns(img, out, scene.duration, ctx.width, ctx.height, ctx.fps)
 
 
