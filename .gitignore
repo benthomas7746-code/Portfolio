@@ -1,0 +1,26 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+
+# Secrets & credentials
+.env
+client_secret*.json
+youtube_token.json
+*token*.json
+!*.example.json
+
+# Generated artifacts
+output/
+work/
+*.mp4
+*.mp3
+*.wav
+*.srt
+assets/cache/
+
+# OS
+.DS_Store

@@ -1,0 +1,15 @@
+# --- Core (free path runs with only these) ---
+edge-tts>=6.1.0          # Free Microsoft neural TTS (no API key)
+requests>=2.31.0         # HTTP for free image gen (Pollinations) etc.
+pyyaml>=6.0              # config.yaml parsing
+python-dotenv>=1.0.0     # load API keys from .env
+
+# --- Paid providers (optional; only imported if a key is configured) ---
+anthropic>=0.40.0        # Claude scriptwriting / storyboard
+# elevenlabs is called over raw REST, no SDK needed
+# replicate / runway are called over raw REST, no SDK needed
+
+# --- YouTube upload ---
+google-api-python-client>=2.100.0
+google-auth-oauthlib>=1.2.0
+google-auth-httplib2>=0.2.0

@@ -1,0 +1,146 @@
+"""Stage 3 — visuals. Produce a motion clip for each scene at its duration.
+
+Free path:  SlideshowVisual (AI still image + Ken Burns motion via ffmpeg)
+Paid path:  ReplicateVideo  (open text-to-video models, pay-per-second)
+            RunwayVideo     (Gen-3: animate an AI seed frame, top quality)
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import requests
+
+from ..config import Config
+from ..ffmpeg import FFmpeg
+from ..models import Scene
+
+log = logging.getLogger("animator")
+
+
+@dataclass
+class RenderContext:
+    width: int
+    height: int
+    fps: int
+    ffmpeg: FFmpeg
+    workdir: Path
+    image_provider: object | None = None  # has .generate(prompt, path, w, h, seed)
+
+
+class SlideshowVisual:
+    """Free: generate a still then apply a slow Ken Burns zoom to fake motion."""
+
+    name = "slideshow / ken-burns (free)"
+
+    def __init__(self, config: Config):
+        self.config = config
+
+    def available(self) -> bool:
+        return True
+
+    def render(self, scene: Scene, out: Path, ctx: RenderContext) -> None:
+        img = ctx.workdir / f"scene_{scene.index:03d}.png"
+        ctx.image_provider.generate(
+            scene.visual_prompt, img, ctx.width, ctx.height, seed=scene.index + 1
+        )
+        ctx.ffmpeg.ken_burns(img, out, scene.duration, ctx.width, ctx.height, ctx.fps)
+
+
+class ReplicateVideo:
+    """Paid: open text-to-video models hosted on Replicate."""
+
+    name = "replicate text-to-video (paid)"
+
+    def __init__(self, config: Config):
+        self.config = config
+        self.token = config.env("REPLICATE_API_TOKEN")
+        self.model = config.get("providers", "replicate_model") or "lightricks/ltx-video"
+
+    def available(self) -> bool:
+        return bool(self.token)
+
+    def render(self, scene: Scene, out: Path, ctx: RenderContext) -> None:
+        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
+        # Use the model's latest version by name via the official models endpoint.
+        create = requests.post(
+            f"https://api.replicate.com/v1/models/{self.model}/predictions",
+            headers=headers,
+            json={"input": {"prompt": scene.visual_prompt}},
+            timeout=60,
+        )
+        create.raise_for_status()
+        pred = create.json()
+        get_url = pred["urls"]["get"]
+        # Poll until the prediction finishes.
+        for _ in range(120):
+            time.sleep(3)
+            pred = requests.get(get_url, headers=headers, timeout=30).json()
+            if pred["status"] in ("succeeded", "failed", "canceled"):
+                break
+        if pred["status"] != "succeeded":
+            raise RuntimeError(f"Replicate prediction {pred['status']}: {pred.get('error')}")
+        output = pred["output"]
+        video_url = output[0] if isinstance(output, list) else output
+        raw = ctx.workdir / f"scene_{scene.index:03d}_raw.mp4"
+        raw.write_bytes(requests.get(video_url, timeout=180).content)
+        # Normalise to our canvas + exact scene duration.
+        ctx.ffmpeg.fit_clip(raw, out, scene.duration, ctx.width, ctx.height, ctx.fps)
+
+
+class RunwayVideo:
+    """Paid: Runway Gen-3 animates an AI-generated seed frame (highest quality)."""
+
+    name = "runway gen-3 (paid)"
+    BASE = "https://api.dev.runwayml.com/v1"
+
+    def __init__(self, config: Config):
+        self.config = config
+        self.key = config.env("RUNWAY_API_KEY")
+
+    def available(self) -> bool:
+        # Needs both a Runway key AND an image provider to make the seed frame.
+        return bool(self.key)
+
+    def render(self, scene: Scene, out: Path, ctx: RenderContext) -> None:
+        import base64
+
+        # 1) Seed frame from the image provider chain (free or paid).
+        seed_img = ctx.workdir / f"scene_{scene.index:03d}_seed.png"
+        ctx.image_provider.generate(
+            scene.visual_prompt, seed_img, ctx.width, ctx.height, seed=scene.index + 1
+        )
+        data_uri = "data:image/png;base64," + base64.b64encode(seed_img.read_bytes()).decode()
+
+        headers = {
+            "Authorization": f"Bearer {self.key}",
+            "X-Runway-Version": "2024-11-06",
+            "Content-Type": "application/json",
+        }
+        create = requests.post(
+            f"{self.BASE}/image_to_video",
+            headers=headers,
+            json={
+                "model": "gen3a_turbo",
+                "promptImage": data_uri,
+                "promptText": scene.visual_prompt,
+                "duration": 5,
+                "ratio": "768:1280" if ctx.height > ctx.width else "1280:768",
+            },
+            timeout=60,
+        )
+        create.raise_for_status()
+        task_id = create.json()["id"]
+        for _ in range(120):
+            time.sleep(4)
+            task = requests.get(f"{self.BASE}/tasks/{task_id}", headers=headers, timeout=30).json()
+            if task["status"] in ("SUCCEEDED", "FAILED"):
+                break
+        if task["status"] != "SUCCEEDED":
+            raise RuntimeError(f"Runway task {task['status']}: {task.get('failure')}")
+        raw = ctx.workdir / f"scene_{scene.index:03d}_raw.mp4"
+        raw.write_bytes(requests.get(task["output"][0], timeout=180).content)
+        ctx.ffmpeg.fit_clip(raw, out, scene.duration, ctx.width, ctx.height, ctx.fps)

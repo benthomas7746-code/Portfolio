@@ -1,0 +1,42 @@
+# Pipeline configuration. Edit freely — these are sane defaults.
+
+video:
+  width: 1080          # vertical 9:16 by default (Shorts-friendly).
+  height: 1920         # set 1920x1080 for landscape long-form.
+  fps: 24
+  # Seconds of narration per scene the scriptwriter aims for.
+  target_scene_seconds: 6
+
+narration:
+  # edge-tts voice used on the free path. Run `edge-tts --list-voices` for more.
+  edge_voice: "en-US-AndrewNeural"
+  rate: "+0%"
+
+captions:
+  enabled: true
+  # Burned-in subtitle style (ASS). Karaoke-style word highlighting.
+  font: "DejaVu Sans"
+  font_size: 16
+  primary_color: "&H00FFFFFF"   # white
+  outline_color: "&H00000000"   # black outline
+  margin_v: 220                 # distance from bottom
+
+music:
+  enabled: true
+  # Drop royalty-free tracks in assets/music/. One is picked at random.
+  volume: 0.12                  # mixed under narration
+
+# Provider preference order per stage. The pipeline walks each list and
+# uses the FIRST provider whose credentials/tools are available.
+providers:
+  script:  [anthropic, heuristic]
+  tts:     [elevenlabs, edge]
+  visual:  [runway, replicate, slideshow]
+  image:   [openai, pollinations]   # used by the slideshow + runway seed frame
+  # Replicate text-to-video model (owner/name); uses its latest version.
+  replicate_model: "lightricks/ltx-video"
+
+upload:
+  enabled: false        # set true (or pass --upload) to push to YouTube
+  privacy: "private"    # private | unlisted | public
+  category_id: "24"     # 24 = Entertainment
